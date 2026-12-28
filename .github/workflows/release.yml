@@ -1,6 +1,10 @@
 name: release
 on:
   push: { tags: ["v*"] }
+  workflow_dispatch: # a rehearsal: everything except the release itself
+# Creating the release needs write access; a reusable workflow cannot ask for more than its caller has.
+permissions:
+  contents: write
 jobs:
   release:
     uses: LBF-Tools/.github/.github/workflows/rust-tool-release.yml@v1
