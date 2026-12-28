@@ -37,6 +37,12 @@
 Rendering uses Direct2D's software renderer on purpose: the GPU driver would add ~37 MB to every viewer window. Once
 the zoom holds still, a copy at screen size is drawn once, so panning only copies pixels.
 
+## Install
+
+Portable: download the zip from [Releases](https://github.com/LBF-Tools/lbf-view/releases), extract it anywhere and run
+`lbfview.exe`. The program is not signed yet, so Windows SmartScreen may warn on first start; `SHA256SUMS` on the release
+page lets you check the download.
+
 ## Data
 
 `%APPDATA%\LBF\view\settings.toml`: window position, modes, and the names and reading positions of the last 200 comic

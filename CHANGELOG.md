@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 — unreleased
+## 0.4.0 — 2026-12-28
 
 - Comic books: CBZ/CB7/CBT (and ZIP/7z/TAR) are read page by page through the new `lbf-archive::Reader`, nothing is
   unpacked to disk; pages in natural order, chapter folders first by name; macOS shadow files skipped; pages over
