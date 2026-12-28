@@ -1,0 +1,8 @@
+{
+  "name": "LBF View",
+  "exe": "lbfview",
+  "package": "lbf-view",
+  "shellextPackage": "",
+  "shellextDll": "",
+  "wingetId": "LBF-Tools.View"
+}

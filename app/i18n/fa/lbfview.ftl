@@ -1,0 +1,22 @@
+app-title = LBF View
+empty = با Ctrl+O تصویری باز کنید یا آن را اینجا رها کنید.
+    ← → بعدی/قبلی · چرخ موس بزرگ‌نمایی · کشیدن برای جابه‌جایی · دوبار کلیک ۱۰۰٪/اندازهٔ پنجره · F11 تمام‌صفحه
+loading = در حال بارگذاری…
+error-open = باز کردن { $file } ممکن نشد: { $msg }
+title = { $file } — { $w } × { $h } — { $index }/{ $count } — { $zoom }٪
+dialog-open = باز کردن تصویر
+filter-images = تصویرها
+filter-all = همهٔ پرونده‌ها
+cmd-open = باز کردن…	Ctrl+O
+cmd-copy = رونوشت پرونده	Ctrl+C
+cmd-delete = انتقال به سطل بازیافت	Del
+cmd-comic = کمیک: دو صفحه	C
+cmd-webtoon = وبتون: یک نوار بلند	W
+cmd-rtl = صفحه‌ها از راست به چپ	R
+cmd-play = پخش پویانمایی	P
+cmd-full = تمام‌صفحه	F11
+cmd-default-app = LBF View را نمایشگر عکس خود کنید…
+cmd-unregister = حذف LBF View از فهرست برنامه‌های ویندوز
+app-description = نمایشگر سریع تصویر و کمیک
+file-type-image = تصویر
+unregistered = LBF View از «برنامه‌های پیش‌فرض» تنظیمات و از «باز کردن با» حذف شد.

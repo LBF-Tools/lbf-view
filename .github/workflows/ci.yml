@@ -1,0 +1,7 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+jobs:
+  ci:
+    uses: LBF-Tools/.github/.github/workflows/rust-tool-ci.yml@v1

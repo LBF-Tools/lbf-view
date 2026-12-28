@@ -1,0 +1,5 @@
+# Budgets exclude image data (plan §6): measured with no image open.
+[startup]
+cold_start_ms = 100
+idle_private_mb = 30.0
+exe_size_mb = 5.0

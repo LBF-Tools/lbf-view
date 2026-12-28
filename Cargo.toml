@@ -1,0 +1,47 @@
+[workspace]
+resolver = "3"
+members = ["app"]
+
+[workspace.package]
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+authors = ["LBF Tools contributors"]
+repository = "https://github.com/LBF-Tools/lbf-view"
+homepage = "https://github.com/LBF-Tools"
+
+[workspace.dependencies]
+lbf-win = "0.1"
+lbf-core = "0.1"
+lbf-i18n = "0.1"
+lbf-ui = "0.1"
+lbf-build = "0.1"
+lbf-text = "0.1"
+lbf-imaging = "0.1"
+lbf-shell = "0.1"
+windows = "0.101"
+serde = { version = "1", features = ["derive"] }
+
+# Until lbf-sdk is published to crates.io, resolve the SDK from a sibling checkout
+# (CI checks out LBF-Tools/lbf-sdk next to this repo). Remove after the first SDK release.
+[patch.crates-io]
+lbf-win = { path = "../lbf-sdk/crates/lbf-win" }
+lbf-core = { path = "../lbf-sdk/crates/lbf-core" }
+lbf-i18n = { path = "../lbf-sdk/crates/lbf-i18n" }
+lbf-ui = { path = "../lbf-sdk/crates/lbf-ui" }
+lbf-build = { path = "../lbf-sdk/crates/lbf-build" }
+lbf-text = { path = "../lbf-sdk/crates/lbf-text" }
+lbf-imaging = { path = "../lbf-sdk/crates/lbf-imaging" }
+lbf-shell = { path = "../lbf-sdk/crates/lbf-shell" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "forbid"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+debug = "line-tables-only"

@@ -1,0 +1,22 @@
+app-title = LBF View
+empty = Open an image with Ctrl+O, or drop one here.
+    ← → next/previous · wheel zoom · drag to pan · double-click 100%/fit · F11 full screen
+loading = Loading…
+error-open = Could not open { $file }: { $msg }
+title = { $file } — { $w } × { $h } — { $index }/{ $count } — { $zoom }%
+dialog-open = Open an image
+filter-images = Images
+filter-all = All files
+cmd-open = Open…	Ctrl+O
+cmd-copy = Copy file	Ctrl+C
+cmd-delete = Move to Recycle Bin	Del
+cmd-comic = Comic: two pages	C
+cmd-webtoon = Webtoon: one long strip	W
+cmd-rtl = Pages right to left	R
+cmd-play = Play animation	P
+cmd-full = Full screen	F11
+cmd-default-app = Make LBF View your photo viewer…
+cmd-unregister = Remove LBF View from Windows' app lists
+app-description = Fast image and comic viewer
+file-type-image = Image
+unregistered = LBF View was removed from Settings → Default apps and from “Open with”.

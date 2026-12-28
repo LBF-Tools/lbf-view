@@ -1,0 +1,7 @@
+name: release
+on:
+  push: { tags: ["v*"] }
+jobs:
+  release:
+    uses: LBF-Tools/.github/.github/workflows/rust-tool-release.yml@v1
+    secrets: inherit
