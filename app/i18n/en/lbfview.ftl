@@ -1,11 +1,18 @@
 app-title = LBF View
-empty = Open an image with Ctrl+O, or drop one here.
+empty = Open an image or a comic book with Ctrl+O, or drop one here.
     ← → next/previous · wheel zoom · drag to pan · double-click 100%/fit · F11 full screen
 loading = Loading…
 error-open = Could not open { $file }: { $msg }
 title = { $file } — { $w } × { $h } — { $index }/{ $count } — { $zoom }%
-dialog-open = Open an image
+title-book = { $file } — { $index }/{ $count }
+book-locked = The book is protected with a password.
+book-rar = This is a RAR archive (CBR), which cannot be read: its decoder is not free software. Repack it as CBZ.
+book-empty = There are no pictures in it.
+folder-empty = There are no pictures in this folder.
+dialog-open = Open an image or a comic book
+filter-both = Images and comic books
 filter-images = Images
+filter-comics = Comic books
 filter-all = All files
 cmd-open = Open…	Ctrl+O
 cmd-copy = Copy file	Ctrl+C
@@ -19,4 +26,5 @@ cmd-default-app = Make LBF View your photo viewer…
 cmd-unregister = Remove LBF View from Windows' app lists
 app-description = Fast image and comic viewer
 file-type-image = Image
+file-type-comic = Comic book
 unregistered = LBF View was removed from Settings → Default apps and from “Open with”.

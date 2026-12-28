@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
-//! The LBF View window: navigation, zoom/pan, full screen, prefetching; animated GIFs; comic mode (two pages, either
-//! reading direction) and webtoon mode (the folder as one vertical strip).
+//! The LBF View window: navigation, zoom/pan, full screen, prefetching; animated GIFs; comic books; comic mode (two
+//! pages, either reading direction) and webtoon mode (the folder or book as one vertical strip).
 
 use crate::TOOL;
+use crate::book::{self, COMIC_EXTENSIONS};
 use crate::canvas::{Canvas, View};
-use crate::decode::{self, EXTENSIONS, Frame, Image};
+use crate::decode::{self, ColorTarget, EXTENSIONS, Frame, Image, Loader};
 use crate::folder::Folder;
+use crate::spread;
 use lbf_core::{AppPaths, settings as cfg};
 use lbf_i18n::{Arg, num, tr, tr_args};
 use lbf_ui::dialogs;
@@ -15,10 +17,10 @@ use lbf_ui::window::{self, Placement, WindowSpec};
 use lbf_ui::{Ctl, Handler, Win};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex};
 use windows::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::{ScreenToClient, ValidateRect};
+use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromWindow, ScreenToClient, ValidateRect};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -39,15 +41,16 @@ const CMD_ABOUT: u16 = 210;
 
 /// Default-app registration (plan §9.3).
 const PROGID: &str = "LBF.View.Image";
+const COMIC_PROGID: &str = "LBF.View.Comic";
 const REG_NAME: &str = "LBF View";
 
-/// Runs `f` with LBF View's registration description (this exe, localized names, every image type it opens).
-fn with_registration<R>(f: impl FnOnce(&lbf_shell::defaults::App) -> R) -> Option<R> {
+/// Runs `f` with LBF View's registration description (this exe, localized names, every image and comic type it opens).
+fn with_registration<R>(f: impl FnOnce(&lbf_shell::defaults::App, &[lbf_shell::defaults::FileType]) -> R) -> Option<R> {
     let exe = std::env::current_exe().ok()?;
-    let (description, type_name) = (tr("app-description"), tr("file-type-image"));
+    let (description, type_name, comic_name) = (tr("app-description"), tr("file-type-image"), tr("file-type-comic"));
     let dotted: Vec<String> = EXTENSIONS.iter().map(|e| format!(".{e}")).collect();
     let exts: Vec<&str> = dotted.iter().map(String::as_str).collect();
-    Some(f(&lbf_shell::defaults::App {
+    let app = lbf_shell::defaults::App {
         name: REG_NAME,
         key: r"LBF Tools\LBF View",
         description: &description,
@@ -55,13 +58,16 @@ fn with_registration<R>(f: impl FnOnce(&lbf_shell::defaults::App) -> R) -> Optio
         progid: PROGID,
         type_name: &type_name,
         extensions: &exts,
-    }))
+    };
+    Some(f(&app, &[lbf_shell::defaults::FileType { progid: COMIC_PROGID, type_name: &comic_name, extensions: COMIC_EXTENSIONS }]))
 }
 
 fn is_registered() -> bool {
-    with_registration(|a| lbf_shell::defaults::is_registered(lbf_shell::defaults::SOFTWARE, a)).unwrap_or(false)
+    with_registration(|a, t| lbf_shell::defaults::is_registered_with(lbf_shell::defaults::SOFTWARE, a, t)).unwrap_or(false)
 }
-const MAX_CACHE: usize = 3;
+
+/// How many books' reading positions are kept.
+const MAX_BOOKS: usize = 200;
 const MSG_FRAMES: u32 = lbf_ui::WM_TOOL + 2;
 const MSG_SIZES: u32 = lbf_ui::WM_TOOL + 3;
 const MSG_STRIP: u32 = lbf_ui::WM_TOOL + 4;
@@ -90,6 +96,10 @@ struct Anim {
 
 #[derive(Default)]
 struct Strip {
+    /// Which strip this is: answers from worker threads for an earlier one are dropped.
+    id: u64,
+    /// The picture to start at once the sizes are known.
+    start: usize,
     /// Pixel size of every file (None until read).
     sizes: Vec<Option<(u32, u32)>>,
     scroll: f32,
@@ -106,18 +116,50 @@ struct WindowPos {
     maximized: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// Where reading a comic book stopped, and how it was read.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct BookPos {
+    path: String,
+    page: usize,
+    mode: Mode,
+    rtl: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Settings {
-    window: Option<WindowPos>,
+    /// Show pictures in the colours of the screen (their profile → the screen's profile).
+    color: bool,
+    /// For folders.
     mode: Mode,
+    /// For comic books read for the first time.
+    book_mode: Mode,
     /// Comic pages read right to left (manga, Persian comics).
     comic_rtl: bool,
+    window: Option<WindowPos>,
+    /// Most recently read first.
+    books: Vec<BookPos>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { color: true, mode: Mode::Single, book_mode: Mode::Comic, comic_rtl: false, window: None, books: vec![] }
+    }
+}
+
+/// Puts `pos` first, replacing an older entry for the same book.
+fn put_book(books: &mut Vec<BookPos>, pos: BookPos) {
+    books.retain(|b| b.path.to_lowercase() != pos.path.to_lowercase());
+    books.insert(0, pos);
+    books.truncate(MAX_BOOKS);
 }
 
 struct Decoded {
+    loader: Loader,
     path: PathBuf,
-    result: Result<Arc<Image>, String>,
+    /// None: skipped, because the reader had already moved on.
+    result: Option<Result<Arc<Image>, String>>,
 }
 
 struct App {
@@ -128,7 +170,16 @@ struct App {
     current: Option<(PathBuf, Arc<Image>)>,
     cache: Vec<(PathBuf, Arc<Image>)>,
     requested: Vec<PathBuf>,
-    worker: Option<Sender<PathBuf>>,
+    /// The pictures worth decoding now; the worker skips requests that are no longer in here.
+    wanted: Arc<Mutex<Vec<PathBuf>>>,
+    worker: Option<Sender<(Loader, PathBuf)>>,
+    /// The colours of the monitor the window is on (None: colour management is off).
+    color: Option<Arc<ColorTarget>>,
+    monitor: HMONITOR,
+    /// Reading direction of comic mode.
+    rtl: bool,
+    /// Books read in this window.
+    read: Vec<BookPos>,
     canvas: Option<Canvas>,
     view: View,
     fit: bool,
@@ -155,7 +206,12 @@ pub fn run(paths: AppPaths, initial: Option<PathBuf>) {
         current: None,
         cache: vec![],
         requested: vec![],
+        wanted: Arc::default(),
         worker: None,
+        color: None,
+        monitor: HMONITOR::default(),
+        rtl: false,
+        read: vec![],
         canvas: None,
         view: View { x: 0.0, y: 0.0, scale: 1.0 },
         fit: true,
@@ -194,16 +250,18 @@ fn lparam_xy(l: LPARAM) -> (i32, i32) {
 
 impl App {
     fn start_worker(&mut self, w: Win) {
-        let (tx, rx) = channel::<PathBuf>();
+        let (tx, rx) = channel::<(Loader, PathBuf)>();
         let ui = w.handle();
+        let wanted = Arc::clone(&self.wanted);
         // Cap decoded size at twice the largest screen side (memory-bounded; enough for 2× zoom).
         let area = window::work_area_at(0, 0);
         let max_side = ((area.w.max(area.h) * 2) as u32).clamp(4096, 8192);
         std::thread::spawn(move || {
             let _com = lbf_win::com::ComGuard::mta();
-            for path in rx {
-                let result = decode::decode(&path, max_side).map(Arc::new);
-                ui.post(MSG_DECODED, Decoded { path, result });
+            for (loader, path) in rx {
+                let skip = !wanted.lock().unwrap_or_else(|e| e.into_inner()).contains(&path);
+                let result = (!skip).then(|| loader.image(&path, max_side, max_side).map(Arc::new));
+                ui.post(MSG_DECODED, Decoded { loader, path, result });
             }
         });
         self.worker = Some(tx);
@@ -215,13 +273,96 @@ impl App {
         }
         self.requested.push(p.to_path_buf());
         if let Some(tx) = &self.worker {
-            let _ = tx.send(p.to_path_buf());
+            let _ = tx.send((self.loader(), p.to_path_buf()));
+        }
+    }
+
+    fn loader(&self) -> Loader {
+        Loader { book: self.folder.book.clone(), color: self.color.clone() }
+    }
+
+    /// Forgets every loaded picture (another folder or book, or a screen with other colours).
+    fn drop_pictures(&mut self) {
+        self.cache.clear();
+        self.requested.clear();
+        self.current = None;
+        self.anim = None;
+        if let Some(c) = &mut self.canvas {
+            c.invalidate_bitmap();
         }
     }
 
     fn open(&mut self, w: Win, file: &Path) {
-        self.folder = Folder::open(file);
-        self.show_current(w);
+        self.remember_book();
+        self.drop_pictures();
+        match Folder::open(file) {
+            Ok(f) => self.folder = f,
+            Err(msg) => {
+                self.folder = Folder::default();
+                self.enter_mode(w, Mode::Single);
+                let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                self.set_empty(Some(tr_args("error-open", &[("file", Arg::from(lbf_i18n::ltr(&name))), ("msg", Arg::from(msg))])));
+                self.update_title(w);
+                return;
+            }
+        }
+        self.rtl = self.settings.comic_rtl;
+        let mut mode = self.settings.mode;
+        if let Some(b) = &self.folder.book {
+            // Go on where the reader stopped.
+            let key = b.path.display().to_string().to_lowercase();
+            mode = self.settings.book_mode;
+            if let Some(p) = self.read.iter().chain(&self.settings.books).find(|p| p.path.to_lowercase() == key) {
+                (mode, self.rtl) = (p.mode, p.rtl);
+                self.folder.index = p.page.min(self.folder.files.len() - 1);
+            }
+        }
+        self.enter_mode(w, mode);
+    }
+
+    /// Notes the reading position of the open book. A book read to its end starts over next time.
+    fn remember_book(&mut self) {
+        let Some(b) = &self.folder.book else { return };
+        let on_screen = if self.mode == Mode::Comic { self.pages_shown() } else { 1 };
+        let page = if self.folder.index + on_screen >= self.folder.files.len() { 0 } else { self.folder.index };
+        let pos = BookPos { path: b.path.display().to_string(), page, mode: self.mode, rtl: self.rtl };
+        put_book(&mut self.read, pos);
+    }
+
+    /// Follows the window to another monitor (or a monitor to another profile); reloads if the colours differ.
+    fn check_screen(&mut self, w: Win, force: bool) {
+        // SAFETY: plain query for our own window.
+        let monitor = unsafe { MonitorFromWindow(w.hwnd, MONITOR_DEFAULTTONEAREST) };
+        if !self.settings.color || (monitor == self.monitor && !force) {
+            return;
+        }
+        self.monitor = monitor;
+        let color = decode::screen_colors(monitor);
+        if self.color.as_deref() == Some(&color) {
+            return;
+        }
+        self.color = Some(Arc::new(color));
+        if !self.folder.files.is_empty() {
+            self.drop_pictures();
+            self.enter_mode(w, self.mode);
+        }
+    }
+
+    // ---- comic pages ------------------------------------------------------------------
+
+    /// A picture wider than high; false while it is not loaded.
+    fn is_wide(&self, i: usize) -> bool {
+        self.folder.files.get(i).and_then(|p| self.cache.iter().find(|(c, _)| c == p)).is_some_and(|(_, img)| img.orig_width > img.orig_height)
+    }
+
+    fn pages_shown(&self) -> usize {
+        spread::shown(self.folder.index, self.folder.files.len(), self.folder.book.is_some(), |i| self.is_wide(i))
+    }
+
+    /// The pictures to have ready around the current one.
+    fn neighbours(&self) -> Vec<PathBuf> {
+        // Comic mode: the facing page, the next pair and the previous pair.
+        if self.mode == Mode::Comic { self.folder.neighbours(2, 3) } else { self.folder.neighbours(1, 1) }
     }
 
     fn show_current(&mut self, w: Win) {
@@ -238,6 +379,8 @@ impl App {
             w.invalidate();
             return;
         }
+        let near = self.neighbours();
+        *self.wanted.lock().unwrap_or_else(|e| e.into_inner()) = near.iter().cloned().chain([p.clone()]).collect();
         if let Some((_, img)) = self.cache.iter().find(|(c, _)| *c == p) {
             self.current = Some((p.clone(), Arc::clone(img)));
             if let Some(c) = &mut self.canvas {
@@ -251,14 +394,8 @@ impl App {
             self.set_empty(Some(tr("loading")));
             self.request(&p);
         }
-        for n in self.folder.neighbours() {
+        for n in near {
             self.request(&n);
-        }
-        // Comic mode shows the next page too.
-        if self.mode == Mode::Comic
-            && let Some(next) = self.folder.files.get(self.folder.index + 1).cloned()
-        {
-            self.request(&next);
         }
         self.update_title(w);
         w.invalidate();
@@ -273,10 +410,10 @@ impl App {
         {
             return;
         }
-        let (h, path) = (w.handle(), p.to_path_buf());
+        let (h, path, loader) = (w.handle(), p.to_path_buf(), self.loader());
         std::thread::spawn(move || {
             let _com = lbf_win::com::ComGuard::mta();
-            let frames = decode::decode_frames(&path, 8192, MAX_ANIM_BYTES).unwrap_or_default();
+            let frames = loader.frames(&path, 8192, MAX_ANIM_BYTES);
             h.post(MSG_FRAMES, (path, frames));
         });
     }
@@ -316,17 +453,27 @@ impl App {
 
     // ---- modes -----------------------------------------------------------------------
 
+    /// Switches a mode on, or off again. Folders and books each keep their own.
     fn set_mode(&mut self, w: Win, mode: Mode) {
         let mode = if self.mode == mode { Mode::Single } else { mode };
+        if self.folder.book.is_some() {
+            self.settings.book_mode = mode;
+        } else {
+            self.settings.mode = mode;
+        }
+        self.enter_mode(w, mode);
+    }
+
+    fn enter_mode(&mut self, w: Win, mode: Mode) {
         self.mode = mode;
-        self.settings.mode = mode;
         self.anim = None;
         w.kill_timer(TIMER_ANIM);
         if let Some(c) = &mut self.canvas {
             c.invalidate_bitmap();
         }
-        self.strip = Strip::default();
-        if mode == Mode::Webtoon {
+        self.strip = Strip { id: self.strip.id + 1, start: self.folder.index, ..Default::default() };
+        if mode == Mode::Webtoon && !self.folder.files.is_empty() {
+            self.set_empty(Some(tr("loading")));
             self.start_strip(w);
         }
         self.fit = true;
@@ -339,7 +486,11 @@ impl App {
     fn comic_items(&self, cw: f32, ch: f32) -> Vec<(Arc<Image>, View)> {
         let find = |p: &PathBuf| self.cache.iter().find(|(c, _)| c == p).map(|(_, i)| Arc::clone(i));
         let Some(a) = self.folder.current().and_then(find) else { return vec![] };
-        let b = self.folder.files.get(self.folder.index + 1).and_then(find);
+        let two = self.pages_shown() == 2;
+        let facing = if two { self.folder.files.get(self.folder.index + 1).and_then(find) } else { None };
+        let loaded = facing.is_some();
+        // While the facing page loads, its place is kept (as large as this page), so nothing jumps when it arrives.
+        let b = facing.or_else(|| two.then(|| Arc::clone(&a)));
         let fit_h = |i: &Image| (ch / i.height as f32).min(i.orig_width as f32 / i.width.max(1) as f32);
         let (mut sa, mut sb) = (fit_h(&a), b.as_ref().map(|i| fit_h(i)).unwrap_or(0.0));
         let total = a.width as f32 * sa + b.as_ref().map(|i| i.width as f32 * sb).unwrap_or(0.0);
@@ -350,10 +501,10 @@ impl App {
         }
         let (wa, wb) = (a.width as f32 * sa, b.as_ref().map(|i| i.width as f32 * sb).unwrap_or(0.0));
         let x0 = (cw - wa - wb) / 2.0;
-        let rtl = self.settings.comic_rtl;
+        let rtl = self.rtl;
         let ya = (ch - a.height as f32 * sa) / 2.0;
         let mut v = vec![(Arc::clone(&a), View { x: if rtl { x0 + wb } else { x0 }, y: ya, scale: sa })];
-        if let Some(b) = b {
+        if let Some(b) = b.filter(|_| loaded) {
             let yb = (ch - b.height as f32 * sb) / 2.0;
             v.push((b, View { x: if rtl { x0 } else { x0 + wa }, y: yb, scale: sb }));
         }
@@ -365,11 +516,11 @@ impl App {
     fn start_strip(&mut self, w: Win) {
         let files = self.folder.files.clone();
         self.strip.sizes = vec![None; files.len()];
-        let h = w.handle();
+        let (h, id, loader) = (w.handle(), self.strip.id, self.loader());
         std::thread::spawn(move || {
             let _com = lbf_win::com::ComGuard::mta();
-            let sizes: Vec<Option<(u32, u32)>> = files.iter().map(|p| decode::info(p).map(|(w, h, _)| (w, h))).collect();
-            h.post(MSG_SIZES, sizes);
+            let sizes: Vec<Option<(u32, u32)>> = files.iter().map(|p| loader.size(p)).collect();
+            h.post(MSG_SIZES, (id, sizes));
         });
     }
 
@@ -418,12 +569,12 @@ impl App {
             }
             let Some(p) = self.folder.files.get(i).cloned() else { continue };
             self.strip.requested.push(i);
-            let h = w.handle();
+            let (h, id, loader) = (w.handle(), self.strip.id, self.loader());
             std::thread::spawn(move || {
                 let _com = lbf_win::com::ComGuard::mta();
                 // Full strip width, as tall as Direct2D allows.
-                let img = decode::decode_box(&p, tw.max(64), 16384).ok().map(Arc::new);
-                h.post(MSG_STRIP, (i, img));
+                let img = loader.image(&p, tw.max(64), 16384).ok().map(Arc::new);
+                h.post(MSG_STRIP, (id, i, img));
             });
         }
         // The current picture is the one in the middle of the window.
@@ -459,21 +610,32 @@ impl App {
     }
 
     fn on_decoded(&mut self, w: Win, d: Decoded) {
+        if !d.loader.same(&self.loader()) {
+            return; // from the previous book, or in the colours of another screen
+        }
         self.requested.retain(|r| *r != d.path);
-        match d.result {
+        // Keep only the current image and its neighbours.
+        let mut keep = self.neighbours();
+        keep.extend(self.folder.current().cloned());
+        let Some(result) = d.result else {
+            // Skipped, but the reader came back meanwhile.
+            if keep.contains(&d.path) {
+                self.request(&d.path);
+            }
+            return;
+        };
+        match result {
             Ok(img) => {
-                self.cache.push((d.path.clone(), img));
-                // Keep only the current image and its neighbours.
-                let mut keep: Vec<PathBuf> = self.folder.neighbours();
-                if let Some(c) = self.folder.current() {
-                    keep.push(c.clone());
-                }
                 self.cache.retain(|(p, _)| keep.contains(p));
-                while self.cache.len() > MAX_CACHE {
-                    self.cache.remove(0);
+                // Bitmaps are found by the address of their picture, and this one may sit where a dropped one was.
+                if let Some(c) = &mut self.canvas {
+                    c.invalidate_bitmap();
                 }
+                self.cache.push((d.path.clone(), img));
                 if self.folder.current() == Some(&d.path) && self.current.as_ref().is_none_or(|(p, _)| *p != d.path) {
                     self.show_current(w);
+                } else if self.mode == Mode::Comic {
+                    w.invalidate(); // perhaps the facing page
                 }
             }
             Err(msg) => {
@@ -503,6 +665,19 @@ impl App {
     }
 
     fn update_title(&self, w: Win) {
+        if let Some(b) = &self.folder.book {
+            let file = b.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let t = tr_args(
+                "title-book",
+                &[
+                    ("file", Arg::from(lbf_i18n::ltr(&file))),
+                    ("index", Arg::Str(num(self.folder.index + 1))),
+                    ("count", Arg::Str(num(self.folder.files.len()))),
+                ],
+            );
+            w.set_title(&format!("{t} — {}", TOOL.name));
+            return;
+        }
         let Some((p, img)) = &self.current else {
             w.set_title(&tr("app-title"));
             return;
@@ -582,6 +757,9 @@ impl App {
     }
 
     fn delete_current(&mut self, w: Win) {
+        if self.folder.book.is_some() {
+            return; // pages of a book are not files
+        }
         let Some(p) = self.folder.current().cloned() else { return };
         if lbf_win::fileinfo::recycle(Some(w.hwnd), &p) {
             self.cache.retain(|(c, _)| *c != p);
@@ -612,7 +790,12 @@ impl App {
             }
             return;
         }
-        let step = if self.mode == Mode::Comic { delta * 2 } else { delta };
+        let step = match (self.mode, delta > 0) {
+            (Mode::Comic, true) => self.pages_shown() as isize,
+            // At the first page: 1 goes round in a folder and nowhere in a book.
+            (Mode::Comic, false) => -(spread::back(self.folder.index, self.folder.book.is_some(), |i| self.is_wide(i)).max(1) as isize),
+            _ => delta,
+        };
         if self.folder.step(step).is_some() {
             self.show_current(w);
         }
@@ -626,7 +809,7 @@ impl App {
 
     /// Registers LBF View with Windows (per user) and opens Settings → Default apps, where the user decides.
     fn make_default(&mut self, w: Win) {
-        match with_registration(|a| lbf_shell::defaults::register(lbf_shell::defaults::SOFTWARE, a)) {
+        match with_registration(|a, t| lbf_shell::defaults::register_with(lbf_shell::defaults::SOFTWARE, a, t)) {
             Some(Ok(())) => {
                 let _ = lbf_shell::defaults::open_settings(REG_NAME);
                 if let Some(b) = self.make_default.take() {
@@ -641,16 +824,18 @@ impl App {
     /// The right-click menu: everything the keyboard does, with its keys shown.
     fn context_menu(&mut self, w: Win) {
         let check = |b: bool, s: String| if b { format!("✓ {s}") } else { s };
-        let has_image = self.current.is_some();
+        let has_image = !self.folder.files.is_empty();
         let mut items: Vec<Option<(u16, String)>> = vec![Some((CMD_OPEN, tr("cmd-open")))];
         if has_image {
+            items.push(Some((CMD_COPY, tr("cmd-copy"))));
+            if self.folder.book.is_none() {
+                items.push(Some((CMD_DELETE, tr("cmd-delete"))));
+            }
             items.extend([
-                Some((CMD_COPY, tr("cmd-copy"))),
-                Some((CMD_DELETE, tr("cmd-delete"))),
                 None,
                 Some((CMD_COMIC, check(self.mode == Mode::Comic, tr("cmd-comic")))),
                 Some((CMD_WEBTOON, check(self.mode == Mode::Webtoon, tr("cmd-webtoon")))),
-                Some((CMD_RTL, check(self.settings.comic_rtl, tr("cmd-rtl")))),
+                Some((CMD_RTL, check(self.rtl, tr("cmd-rtl")))),
             ]);
             if let Some(a) = &self.anim {
                 items.push(Some((CMD_PLAY, check(a.playing, tr("cmd-play")))));
@@ -681,7 +866,7 @@ impl App {
             CMD_PLAY => self.toggle_play(w),
             CMD_FULL => self.toggle_fullscreen(w),
             CMD_DEFAULT_APP => self.make_default(w),
-            CMD_UNREGISTER => match with_registration(|a| lbf_shell::defaults::unregister(lbf_shell::defaults::SOFTWARE, a)) {
+            CMD_UNREGISTER => match with_registration(|a, t| lbf_shell::defaults::unregister_with(lbf_shell::defaults::SOFTWARE, a, t)) {
                 Some(Ok(())) => dialogs::message(Some(w.hwnd), &tr("unregistered"), TOOL.name, dialogs::Icon::Info),
                 Some(Err(e)) => dialogs::message(Some(w.hwnd), &e.message(), TOOL.name, dialogs::Icon::Error),
                 None => {}
@@ -740,7 +925,7 @@ impl App {
             }
         }
         // Comic pages read right to left: the left arrow goes forward.
-        let flip: isize = if self.mode == Mode::Comic && self.settings.comic_rtl { -1 } else { 1 };
+        let flip: isize = if self.mode == Mode::Comic && self.rtl { -1 } else { 1 };
         match vk {
             0x25 => self.navigate(w, -flip),
             0x27 => self.navigate(w, flip),
@@ -749,7 +934,8 @@ impl App {
             0x43 if !ctrl => self.set_mode(w, Mode::Comic),
             0x57 if !ctrl => self.set_mode(w, Mode::Webtoon),
             0x52 if !ctrl => {
-                self.settings.comic_rtl = !self.settings.comic_rtl;
+                self.rtl = !self.rtl;
+                self.settings.comic_rtl = self.rtl;
                 w.invalidate();
             }
             0x50 => self.toggle_play(w),
@@ -783,14 +969,17 @@ impl App {
             }
             0x2E => self.delete_current(w),
             0x4F if ctrl => {
-                let spec: String = EXTENSIONS.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";");
-                let (fi, fa) = (tr("filter-images"), tr("filter-all"));
-                if let Some(f) = dialogs::open_files(Some(w.hwnd), &tr("dialog-open"), &[(&fi, &spec), (&fa, "*.*")], false).into_iter().next() {
+                let spec = |e: &[&str]| e.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";");
+                let (images, books) = (spec(EXTENSIONS), spec(book::EXTENSIONS));
+                let both = format!("{images};{books}");
+                let (fb, fi, fc, fa) = (tr("filter-both"), tr("filter-images"), tr("filter-comics"), tr("filter-all"));
+                let filters: [(&str, &str); 4] = [(&fb, &both), (&fi, &images), (&fc, &books), (&fa, "*.*")];
+                if let Some(f) = dialogs::open_files(Some(w.hwnd), &tr("dialog-open"), &filters, false).into_iter().next() {
                     self.open(w, &f);
                 }
             }
             0x43 if ctrl => {
-                if let Some(p) = self.folder.current()
+                if let Some(p) = self.folder.book.as_ref().map(|b| &b.path).or(self.folder.current())
                     && let Some(c) = lbf_win::clipboard::Opened::open(Some(w.hwnd))
                 {
                     c.empty();
@@ -835,15 +1024,12 @@ impl Handler for App {
             }
             self.make_default = Some(b);
         }
-        with_registration(|a| lbf_shell::defaults::follow_exe(lbf_shell::defaults::SOFTWARE, a));
+        with_registration(|a, t| lbf_shell::defaults::follow_exe_with(lbf_shell::defaults::SOFTWARE, a, t));
         self.start_worker(w);
         self.dpi = w.dpi();
+        self.check_screen(w, true);
         if let Some(f) = self.initial.take() {
             self.open(w, &f);
-        }
-        if self.settings.mode != Mode::Single && !self.folder.files.is_empty() {
-            let m = self.settings.mode;
-            self.set_mode(w, m);
         }
     }
 
@@ -898,6 +1084,10 @@ impl Handler for App {
                     let _ = ValidateRect(Some(w.hwnd), None);
                 }
                 Some(LRESULT(0))
+            }
+            WM_MOVE | WM_DISPLAYCHANGE if self.canvas.is_some() => {
+                self.check_screen(w, msg == WM_DISPLAYCHANGE);
+                None
             }
             WM_ERASEBKGND => Some(LRESULT(1)),
             WM_GETDLGCODE => Some(LRESULT(0x0004 | 0x0001 | 0x0080)), // all keys, arrows, chars
@@ -992,19 +1182,22 @@ impl Handler for App {
             let (p, frames) = unsafe { lbf_ui::post::take::<(PathBuf, Vec<Frame>)>(lparam) };
             self.on_frames(w, p, frames);
         } else if msg == MSG_SIZES {
-            // SAFETY: posted with Vec<Option<(u32, u32)>>.
-            let sizes = unsafe { lbf_ui::post::take::<Vec<Option<(u32, u32)>>>(lparam) };
-            if self.mode == Mode::Webtoon && sizes.len() == self.folder.files.len() {
+            // SAFETY: posted with (u64, Vec<Option<(u32, u32)>>).
+            let (id, sizes) = unsafe { lbf_ui::post::take::<(u64, Vec<Option<(u32, u32)>>)>(lparam) };
+            if self.mode == Mode::Webtoon && id == self.strip.id {
                 self.strip.sizes = sizes;
                 // Start at the picture that was open.
                 let (cw, _) = Self::client_size(w);
-                self.strip.scroll = self.strip_layout(cw).get(self.folder.index).map(|(y, _)| *y).unwrap_or(0.0);
+                self.strip.scroll = self.strip_layout(cw).get(self.strip.start).map(|(y, _)| *y).unwrap_or(0.0);
                 self.set_empty(None);
                 self.strip_update(w);
             }
         } else if msg == MSG_STRIP {
-            // SAFETY: posted with (usize, Option<Arc<Image>>).
-            let (i, img) = unsafe { lbf_ui::post::take::<(usize, Option<Arc<Image>>)>(lparam) };
+            // SAFETY: posted with (u64, usize, Option<Arc<Image>>).
+            let (id, i, img) = unsafe { lbf_ui::post::take::<(u64, usize, Option<Arc<Image>>)>(lparam) };
+            if id != self.strip.id {
+                return;
+            }
             self.strip.requested.retain(|k| *k != i);
             if self.mode == Mode::Webtoon
                 && let Some(img) = img
@@ -1022,7 +1215,7 @@ impl Handler for App {
     }
 
     fn on_drop_files(&mut self, w: Win, files: Vec<PathBuf>) {
-        if let Some(f) = files.into_iter().find(|f| decode::is_image(f)) {
+        if let Some(f) = files.into_iter().find(|f| decode::is_image(f) || book::is_book(f) || f.is_dir()) {
             self.open(w, &f);
         }
     }
@@ -1037,7 +1230,42 @@ impl Handler for App {
         }
         let p = w.placement();
         self.settings.window = Some(WindowPos { x: p.x, y: p.y, w: p.w, h: p.h, maximized: p.maximized });
+        // Other LBF View windows may have saved their books since this one started.
+        self.remember_book();
+        self.settings.books = cfg::load::<Settings>(&self.paths.settings_file()).books;
+        for b in self.read.drain(..).rev() {
+            put_book(&mut self.settings.books, b);
+        }
         let _ = cfg::save(&self.paths.settings_file(), &self.settings);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn books_most_recent_first() {
+        let pos = |p: &str, page| BookPos { path: p.into(), page, ..Default::default() };
+        let mut v = vec![];
+        for i in 0..MAX_BOOKS + 5 {
+            put_book(&mut v, pos(&format!(r"C:\Comics\{i}.cbz"), 0));
+        }
+        put_book(&mut v, pos(r"c:\comics\100.CBZ", 7));
+        assert_eq!(v.len(), MAX_BOOKS);
+        assert_eq!((v[0].page, v.iter().filter(|b| b.path.to_lowercase().ends_with("\\100.cbz")).count()), (7, 1));
+    }
+
+    #[test]
+    fn settings_of_older_versions_load() {
+        let f = std::env::temp_dir().join(format!("lbfview-settings-{}.toml", std::process::id()));
+        std::fs::write(&f, "mode = \"Webtoon\"\ncomic_rtl = true\n\n[window]\nx = 1\ny = 2\nw = 3\nh = 4\nmaximized = false\n").unwrap();
+        let mut s: Settings = cfg::load(&f);
+        assert!(s.color && s.comic_rtl && s.mode == Mode::Webtoon && s.book_mode == Mode::Comic && s.window.is_some());
+        put_book(&mut s.books, BookPos { path: r"C:\کتاب\ج۱.cbz".into(), page: 12, mode: Mode::Comic, rtl: true });
+        cfg::save(&f, &s).unwrap();
+        assert_eq!(cfg::load::<Settings>(&f).books, s.books);
+        let _ = std::fs::remove_file(&f);
     }
 }

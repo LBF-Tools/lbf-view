@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0 — unreleased
+
+- Comic books: CBZ/CB7/CBT (and ZIP/7z/TAR) are read page by page through the new `lbf-archive::Reader`, nothing is
+  unpacked to disk; pages in natural order, chapter folders first by name; macOS shadow files skipped; pages over
+  256 MB refused. RAR and password-protected books get a clear message.
+- Reading position, mode and direction are kept per book (last 200; a finished book starts over).
+- Comic mode: a book's cover and double-width pages stand alone; the next and previous pair are prefetched; a page that
+  is still loading keeps its place. Requests the reader has moved past are skipped.
+- Colour management: ICC profile or EXIF Adobe RGB → the profile of the monitor the window is on, reloaded when it moves
+  to a monitor with other colours. sRGB on sRGB is recognised and skipped. `color = false` turns it off;
+  `LBF_VIEW_PROFILE=<file.icm>` pretends the screen has that profile (tests). Animations are not converted.
+- Folders can be opened or dropped. "Comic book" is registered as its own file type (.cbz, .cb7, .cbt).
+- Fixed: opening another picture in webtoon mode did not rebuild the strip; the facing page could appear only after the
+  next repaint.
+
 ## 0.3.0 — unreleased
 
 - Animated PNG (APNG) and WebP play like GIFs: `lbf-imaging` feature `anim` (pure-Rust `png` and `image-webp`

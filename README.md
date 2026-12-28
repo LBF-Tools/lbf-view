@@ -10,10 +10,15 @@
 - **Mouse wheel** zooms at the cursor, **drag** pans (smoothly, even across a 6000 × 4000 photo), **double-click** toggles 100% / fit, **0** fit, **1** 100%, **+ / −** zoom.
 - **Animated GIF, PNG (APNG) and WebP** play (frames composed like a browser does: offsets, transparency, disposal); **P** pauses,
   **, / .** step frame by frame.
-- **Comic mode (C):** two pages side by side, fitted to the window, two pages per step; **R** switches to
-  right-to-left reading (manga, Persian comics), where **←** goes forward.
-- **Webtoon mode (W):** the whole folder as one continuous vertical strip, fitted to the width — scroll with the wheel,
-  arrows, Page Up/Down, Space or by dragging; only the pictures near the screen are kept in memory.
+- **Comic books:** opens **CBZ, CB7 and CBT** (and plain ZIP, 7z and TAR) directly, without unpacking anything to disk.
+  Each book reopens **at the page you left it**, in the mode and reading direction you used. RAR (CBR) is not
+  supported: its decoder is not free software.
+- **Comic mode (C):** two facing pages fitted to the window; a book's cover and double-width pages stand alone. **R**
+  switches to right-to-left reading (manga, Persian comics), where **←** goes forward.
+- **Webtoon mode (W):** the whole folder or book as one continuous vertical strip, fitted to the width — scroll with the
+  wheel, arrows, Page Up/Down, Space or by dragging; only the pictures near the screen are kept in memory.
+- **True colours:** pictures with their own colour profile (Display P3, Adobe RGB, CMYK…) are converted to your
+  screen's profile, and follow the window from one monitor to another. Ordinary sRGB pictures cost nothing extra.
 - **F11 / F** full screen, **Delete** sends to the Recycle Bin, **Ctrl+C** copies the file, **Ctrl+O** opens, drag-and-drop.
 - **Right-click** for a menu with all of the above and their keys.
 - **Make LBF View your photo viewer…** (on the start screen and in the menu) lists LBF View in Windows' *Default apps*
@@ -25,12 +30,18 @@
 |---|---|---|
 | Start → window | ~20 ms | ≤ 100 ms |
 | Idle private memory (no image) | ~12.5 MB | ≤ 30 MB |
-| Program size | ~1.2 MB | ≤ 5 MB |
+| Program size | ~2.1 MB | ≤ 5 MB |
+| Colour conversion of a 24-megapixel photo | ~65 ms | — |
 | One frame while panning a 6000 × 4000 photo | ~2 ms (was ~30 ms) | — |
 
 Rendering uses Direct2D's software renderer on purpose: the GPU driver would add ~37 MB to every viewer window. Once
 the zoom holds still, a copy at screen size is drawn once, so panning only copies pixels.
 
-Planned: comic archives (CBZ/CB7), colour management, basic edits.
+## Data
+
+`%APPDATA%\LBF\view\settings.toml`: window position, modes, and the names and reading positions of the last 200 comic
+books (delete the `[[books]]` entries to forget them). `color = false` turns colour conversion off.
+
+Planned: bookmarks in books, books with a password, basic edits.
 
 MIT License.

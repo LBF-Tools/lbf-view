@@ -2,10 +2,12 @@
 //! LBF View — instant image viewer for Windows.
 #![windows_subsystem = "windows"]
 
+mod book;
 mod canvas;
 mod decode;
 mod folder;
 mod gui;
+mod spread;
 
 use lbf_core::{AppPaths, CommonSettings, ToolInfo, settings as cfg};
 
@@ -28,5 +30,7 @@ fn main() {
     lbf_core::crash::install(TOOL, &paths);
     let _com = lbf_win::com::ComGuard::sta();
     lbf_ui::init(common.theme);
-    gui::run(paths, args.into_iter().find(|a| !a.starts_with("--")).map(std::path::PathBuf::from));
+    // Absolute, so that the folder can be listed and a book is recognised next time.
+    let file = args.into_iter().find(|a| !a.starts_with("--")).map(|a| std::path::absolute(&a).unwrap_or_else(|_| a.into()));
+    gui::run(paths, file);
 }

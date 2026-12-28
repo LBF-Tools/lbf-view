@@ -1,11 +1,18 @@
 app-title = LBF View
-empty = با Ctrl+O تصویری باز کنید یا آن را اینجا رها کنید.
+empty = با Ctrl+O تصویر یا کتاب کمیکی باز کنید یا آن را اینجا رها کنید.
     ← → بعدی/قبلی · چرخ موس بزرگ‌نمایی · کشیدن برای جابه‌جایی · دوبار کلیک ۱۰۰٪/اندازهٔ پنجره · F11 تمام‌صفحه
 loading = در حال بارگذاری…
 error-open = باز کردن { $file } ممکن نشد: { $msg }
 title = { $file } — { $w } × { $h } — { $index }/{ $count } — { $zoom }٪
-dialog-open = باز کردن تصویر
+title-book = { $file } — { $index }/{ $count }
+book-locked = این کتاب گذرواژه دارد.
+book-rar = این بایگانی از نوع RAR (CBR) است و خوانده نمی‌شود، چون رمزگشای آن نرم‌افزار آزاد نیست. آن را به CBZ تبدیل کنید.
+book-empty = هیچ تصویری در آن نیست.
+folder-empty = هیچ تصویری در این پوشه نیست.
+dialog-open = باز کردن تصویر یا کتاب کمیک
+filter-both = تصویرها و کتاب‌های کمیک
 filter-images = تصویرها
+filter-comics = کتاب‌های کمیک
 filter-all = همهٔ پرونده‌ها
 cmd-open = باز کردن…	Ctrl+O
 cmd-copy = رونوشت پرونده	Ctrl+C
@@ -19,4 +26,5 @@ cmd-default-app = LBF View را نمایشگر عکس خود کنید…
 cmd-unregister = حذف LBF View از فهرست برنامه‌های ویندوز
 app-description = نمایشگر سریع تصویر و کمیک
 file-type-image = تصویر
+file-type-comic = کتاب کمیک
 unregistered = LBF View از «برنامه‌های پیش‌فرض» تنظیمات و از «باز کردن با» حذف شد.
