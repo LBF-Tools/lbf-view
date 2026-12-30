@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.2 — unreleased
+## 0.4.2 — 2026-12-30
 
 Fixes from a thorough check of the whole program:
 
