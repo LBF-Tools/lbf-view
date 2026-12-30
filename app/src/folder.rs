@@ -15,8 +15,11 @@ pub struct Folder {
 }
 
 fn pictures_in(dir: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> =
-        std::fs::read_dir(dir).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_file() && is_image(p)).collect()).unwrap_or_default();
+    // The kind of an entry comes with the listing; asking for each file again is slow in large and network folders.
+    let is_file = |e: &std::fs::DirEntry| e.file_type().is_ok_and(|t| t.is_file() || (t.is_symlink() && e.path().is_file()));
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| rd.flatten().filter(|e| is_image(Path::new(&e.file_name())) && is_file(e)).map(|e| e.path()).collect())
+        .unwrap_or_default();
     files.sort_by(|a, b| lbf_text::natural_cmp(&a.file_name().unwrap_or_default().to_string_lossy(), &b.file_name().unwrap_or_default().to_string_lossy()));
     files
 }
@@ -34,7 +37,9 @@ impl Folder {
             return Ok(Folder { files: book.pages(), index: 0, book: Some(Arc::new(book)) });
         }
         let mut files = pictures_in(file.parent().unwrap_or(Path::new(".")));
-        let index = files.iter().position(|p| p == file).unwrap_or_else(|| {
+        // Windows does not tell capital and small letters apart, and neither may the caller.
+        let same = |p: &PathBuf| p == file || p.to_string_lossy().to_lowercase() == file.to_string_lossy().to_lowercase();
+        let index = files.iter().position(same).unwrap_or_else(|| {
             files.push(file.to_path_buf());
             files.len() - 1
         });
@@ -103,6 +108,7 @@ mod tests {
         let names: Vec<String> = f.files.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, vec!["page1.png", "page2.png", "page10.png"]);
         assert_eq!(f.index, 1);
+        assert_eq!(Folder::open(&d.join("PAGE2.PNG")).map(|f| (f.index, f.files.len())), Ok((1, 3)));
         assert_eq!(f.neighbours(1, 1), vec![d.join("page10.png"), d.join("page1.png")]);
         assert_eq!(f.neighbours(2, 3).len(), 2); // no repeats when the folder is small
         assert_eq!(f.step(2), Some(&d.join("page1.png"))); // wraps

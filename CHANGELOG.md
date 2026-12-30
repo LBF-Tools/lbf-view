@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.2 — unreleased
+
+Fixes from a thorough check of the whole program:
+
+- **Photos with a rotation (most portrait photos from phones) open at once:** a 24-megapixel photo took 42 seconds or more,
+  now 0.1. Two rare orientations were swapped. The webtoon strip leaves the right amount of room for such photos.
+- **Delete only works on the picture that is on the screen.** While the next one was loading, the old picture and its name
+  were still shown, but Delete already went for the next file. Deleting in the webtoon strip no longer mixes up the rest.
+- Comic mode with a touchpad: small movements add up to one page instead of turning a page each.
+- Pictures with a path of more than 260 characters open; icon files show their largest picture; a path in other capital and
+  small letters no longer adds the picture a second time.
+- A picture cannot be dragged out of the window any more. A huge picture no longer holds up the next one.
+- The title names the picture that is loading or cannot be opened, and the message for files that are no pictures is readable.
+
 ## 0.4.1 — 2026-12-30
 
 - Fixed: a picture that finished loading while a menu or dialog was open was lost and stayed at "Loading…".

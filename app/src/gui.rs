@@ -183,6 +183,10 @@ struct App {
     canvas: Option<Canvas>,
     view: View,
     fit: bool,
+    /// Wheel movement that is not a whole step yet (touchpads send many small ones).
+    wheel: f32,
+    /// The current picture could not be opened.
+    broken: bool,
     drag: Option<(i32, i32, f32, f32)>,
     empty: Option<Ctl>,
     /// "Make LBF View your photo viewer…" on the empty screen (until it is the viewer, or in portable mode).
@@ -215,6 +219,8 @@ pub fn run(paths: AppPaths, initial: Option<PathBuf>) {
         canvas: None,
         view: View { x: 0.0, y: 0.0, scale: 1.0 },
         fit: true,
+        wheel: 0.0,
+        broken: false,
         drag: None,
         empty: None,
         make_default: None,
@@ -244,6 +250,23 @@ pub fn run(paths: AppPaths, initial: Option<PathBuf>) {
     }
 }
 
+/// Position of a side of the picture so that some of it can be seen in a window of size `room`.
+fn in_sight(at: f32, size: f32, room: f32) -> f32 {
+    let least = 48f32.min(size).min(room);
+    at.clamp(least - size, room - least)
+}
+
+/// Adds a wheel movement and takes out the whole steps. Turning back starts afresh.
+fn whole_steps(sum: &mut f32, delta: f32) -> isize {
+    if *sum * delta < 0.0 {
+        *sum = 0.0;
+    }
+    *sum += delta;
+    let whole = sum.trunc();
+    *sum -= whole;
+    whole as isize
+}
+
 fn lparam_xy(l: LPARAM) -> (i32, i32) {
     ((l.0 & 0xFFFF) as i16 as i32, ((l.0 >> 16) & 0xFFFF) as i16 as i32)
 }
@@ -256,14 +279,20 @@ impl App {
         // Cap decoded size at twice the largest screen side (memory-bounded; enough for 2× zoom).
         let area = window::work_area_at(0, 0);
         let max_side = ((area.w.max(area.h) * 2) as u32).clamp(4096, 8192);
-        std::thread::spawn(move || {
-            let _com = lbf_win::com::ComGuard::mta();
-            for (loader, path) in rx {
-                let skip = !wanted.lock().unwrap_or_else(|e| e.into_inner()).contains(&path);
-                let result = (!skip).then(|| loader.image(&path, max_side, max_side).map(Arc::new));
-                ui.post(MSG_DECODED, Decoded { loader, path, result });
-            }
-        });
+        // Two take turns, so that a huge picture does not hold up the next one.
+        let rx = Arc::new(Mutex::new(rx));
+        for _ in 0..2 {
+            let (rx, wanted) = (Arc::clone(&rx), Arc::clone(&wanted));
+            std::thread::spawn(move || {
+                let _com = lbf_win::com::ComGuard::mta();
+                let next = || rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                while let Ok((loader, path)) = next() {
+                    let skip = !wanted.lock().unwrap_or_else(|e| e.into_inner()).contains(&path);
+                    let result = (!skip).then(|| loader.image(&path, max_side, max_side).map(Arc::new));
+                    ui.post(MSG_DECODED, Decoded { loader, path, result });
+                }
+            });
+        }
         self.worker = Some(tx);
     }
 
@@ -379,6 +408,7 @@ impl App {
             w.invalidate();
             return;
         }
+        self.broken = false;
         let near = self.neighbours();
         *self.wanted.lock().unwrap_or_else(|e| e.into_inner()) = near.iter().cloned().chain([p.clone()]).collect();
         if let Some((_, img)) = self.cache.iter().find(|(c, _)| *c == p) {
@@ -391,6 +421,8 @@ impl App {
             self.set_empty(None);
             self.load_animation(w, &p);
         } else {
+            // The picture before it must not stay under the new name.
+            self.current = None;
             self.set_empty(Some(tr("loading")));
             self.request(&p);
         }
@@ -642,7 +674,9 @@ impl App {
                 if self.folder.current() == Some(&d.path) {
                     let file = d.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     self.current = None;
-                    self.set_empty(Some(tr_args("error-open", &[("file", Arg::from(file)), ("msg", Arg::from(msg))])));
+                    self.broken = true;
+                    let msg = if msg == lbf_imaging::NOT_A_PICTURE { tr("not-a-picture") } else { msg };
+                    self.set_empty(Some(tr_args("error-open", &[("file", Arg::from(lbf_i18n::ltr(&file))), ("msg", Arg::from(msg))])));
                     w.invalidate();
                 }
             }
@@ -665,8 +699,11 @@ impl App {
     }
 
     fn update_title(&self, w: Win) {
-        if let Some(b) = &self.folder.book {
-            let file = b.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        // The open book, or the picture while it is loading or part of the strip: the name without size and zoom.
+        let shown = self.current.as_ref().filter(|(p, _)| self.mode != Mode::Webtoon && self.folder.current() == Some(p));
+        let plain = self.folder.book.as_ref().map(|b| &b.path).or(self.folder.current().filter(|_| shown.is_none()));
+        if let Some(path) = plain {
+            let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let t = tr_args(
                 "title-book",
                 &[
@@ -678,7 +715,7 @@ impl App {
             w.set_title(&format!("{t} — {}", TOOL.name));
             return;
         }
-        let Some((p, img)) = &self.current else {
+        let Some((p, img)) = shown else {
             w.set_title(&tr("app-title"));
             return;
         };
@@ -720,9 +757,18 @@ impl App {
         let ns = (self.view.scale * factor).clamp(0.02, 32.0 * real);
         let k = ns / self.view.scale;
         self.view = View { x: mx - (mx - self.view.x) * k, y: my - (my - self.view.y) * k, scale: ns };
+        self.keep_in_sight(w);
         self.fit = false;
         self.update_title(w);
         w.invalidate();
+    }
+
+    /// A part of the picture always stays in the window.
+    fn keep_in_sight(&mut self, w: Win) {
+        let Some((_, img)) = &self.current else { return };
+        let (cw, ch) = Self::client_size(w);
+        self.view.x = in_sight(self.view.x, img.width as f32 * self.view.scale, cw);
+        self.view.y = in_sight(self.view.y, img.height as f32 * self.view.scale, ch);
     }
 
     fn actual_size(&mut self, w: Win, mx: f32, my: f32) {
@@ -761,6 +807,14 @@ impl App {
             return; // pages of a book are not files
         }
         let Some(p) = self.folder.current().cloned() else { return };
+        // Never a picture that is not on the screen (yet). One that cannot be opened is named there.
+        let on_screen = match self.mode {
+            Mode::Webtoon => self.strip.images.iter().any(|(i, _)| *i == self.folder.index),
+            _ => self.broken || self.current.as_ref().is_some_and(|(c, _)| *c == p),
+        };
+        if !on_screen {
+            return;
+        }
         if lbf_win::fileinfo::recycle(Some(w.hwnd), &p) {
             self.cache.retain(|(c, _)| *c != p);
             self.current = None;
@@ -772,6 +826,8 @@ impl App {
                 self.set_empty(Some(tr("empty")));
                 self.update_title(w);
                 w.invalidate();
+            } else if self.mode == Mode::Webtoon {
+                self.enter_mode(w, Mode::Webtoon); // every picture after it moves up
             } else {
                 self.show_current(w);
             }
@@ -1100,7 +1156,10 @@ impl Handler for App {
                         return Some(LRESULT(0));
                     }
                     Mode::Comic => {
-                        self.navigate(w, if delta < 0.0 { 1 } else { -1 });
+                        let turns = whole_steps(&mut self.wheel, delta);
+                        for _ in 0..turns.abs() {
+                            self.navigate(w, -turns.signum());
+                        }
                         return Some(LRESULT(0));
                     }
                     Mode::Single => {}
@@ -1134,6 +1193,7 @@ impl Handler for App {
                     }
                     self.view.x = vx + (x - sx) as f32;
                     self.view.y = vy + (y - sy) as f32;
+                    self.keep_in_sight(w);
                     self.fit = false;
                     w.invalidate();
                 }
@@ -1198,6 +1258,14 @@ impl Handler for App {
             if id != self.strip.id {
                 return;
             }
+            if img.is_none() {
+                // Cannot be opened: it takes (almost) no room, and stays requested so that it is not tried again and again.
+                if let Some(s) = self.strip.sizes.get_mut(i) {
+                    *s = Some((1000, 1));
+                }
+                w.invalidate();
+                return;
+            }
             self.strip.requested.retain(|k| *k != i);
             if self.mode == Mode::Webtoon
                 && let Some(img) = img
@@ -1244,6 +1312,20 @@ impl Handler for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_wheel_steps_add_up() {
+        let mut sum = 0.0;
+        let turns: Vec<isize> = [0.125; 8].iter().map(|d| whole_steps(&mut sum, *d)).collect();
+        assert_eq!(turns, [0, 0, 0, 0, 0, 0, 0, 1]);
+        assert_eq!((whole_steps(&mut sum, 0.9), whole_steps(&mut sum, -0.5), whole_steps(&mut sum, -2.6)), (0, 0, -3));
+    }
+
+    #[test]
+    fn pictures_stay_in_sight() {
+        assert_eq!((in_sight(-5000.0, 1000.0, 800.0), in_sight(5000.0, 1000.0, 800.0), in_sight(30.0, 1000.0, 800.0)), (-952.0, 752.0, 30.0));
+        assert_eq!(in_sight(-90.0, 20.0, 800.0), 0.0); // smaller than the least part
+    }
 
     #[test]
     fn books_most_recent_first() {

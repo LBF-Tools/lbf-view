@@ -2,6 +2,7 @@ app-title = LBF View
 empty = Open an image or a comic book with Ctrl+O, or drop one here.
     ← → next/previous · wheel zoom · drag to pan · double-click 100%/fit · F11 full screen
 loading = Loading…
+not-a-picture = this is not a picture, or its format is not supported
 error-open = Could not open { $file }: { $msg }
 title = { $file } — { $w } × { $h } — { $index }/{ $count } — { $zoom }%
 title-book = { $file } — { $index }/{ $count }
