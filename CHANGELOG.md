@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1 — unreleased
+
+- Fixed: a picture that finished loading while a menu or dialog was open was lost and stayed at "Loading…".
+- Comic books: archives under a wrong extension are recognised, and page names in old encodings are read correctly.
+
 ## 0.4.0 — 2026-12-28
 
 - Comic books: CBZ/CB7/CBT (and ZIP/7z/TAR) are read page by page through the new `lbf-archive::Reader`, nothing is
