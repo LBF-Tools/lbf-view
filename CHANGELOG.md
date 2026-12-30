@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.1 — unreleased
+## 0.4.1 — 2026-12-30
 
 - Fixed: a picture that finished loading while a menu or dialog was open was lost and stayed at "Loading…".
 - Comic books: archives under a wrong extension are recognised, and page names in old encodings are read correctly.
