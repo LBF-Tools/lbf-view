@@ -43,6 +43,17 @@ Portable: download the zip from [Releases](https://github.com/LBF-Tools/lbf-view
 `lbfview.exe`. The program is not signed yet, so Windows SmartScreen may warn on first start; `SHA256SUMS` on the release
 page lets you check the download.
 
+## Uninstall
+
+1. If you made it your photo viewer: in the menu, choose **Remove LBF View from Windows' app lists**.
+2. Close the program and delete the folder you extracted it to.
+3. To delete your settings and data too, delete `%APPDATA%\LBF\view` and `%LOCALAPPDATA%\LBF\view`, as far as they exist.
+
+With a file named `portable` next to the program, its data is in the `data` folder there instead. Preferences shared by all LBF
+tools are in `%APPDATA%\LBF\common.toml`.
+
+[Code signing policy](https://github.com/LBF-Tools/.github/blob/main/CODE_SIGNING.md) · [Privacy](https://github.com/LBF-Tools/.github/blob/main/PRIVACY.md)
+
 ## Data
 
 `%APPDATA%\LBF\view\settings.toml`: window position, modes, and the names and reading positions of the last 200 comic
