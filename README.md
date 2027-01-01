@@ -29,7 +29,7 @@
 | Measured (release, x64) | LBF View | Budget |
 |---|---|---|
 | Start → window | ~20 ms | ≤ 100 ms |
-| Idle private memory (no image) | ~12.5 MB | ≤ 30 MB |
+| Idle private memory (no image) | ~9 MB | ≤ 30 MB |
 | Program size | ~2.1 MB | ≤ 5 MB |
 | Colour conversion of a 24-megapixel photo | ~65 ms | — |
 | One frame while panning a 6000 × 4000 photo | ~2 ms (was ~30 ms) | — |
