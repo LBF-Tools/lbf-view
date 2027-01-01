@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.3 — unreleased
+## 0.4.3 — 2027-01-01
 
 - Your place in a comic book and the window are also saved when Windows signs out or restarts.
 - Settings survive a power cut; a damaged settings file is kept as `….toml.broken`; and when another program holds the file at
