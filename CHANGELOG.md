@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.3 — unreleased
+
+- Your place in a comic book and the window are also saved when Windows signs out or restarts.
+- Settings survive a power cut; a damaged settings file is kept as `….toml.broken`; and when another program holds the file at
+  the start, it is no longer replaced by the standard settings.
+- A monitor that is connected or changed while the menu is open is noticed (colours).
+
 ## 0.4.2 — 2026-12-30
 
 Fixes from a thorough check of the whole program:

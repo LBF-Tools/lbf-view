@@ -1145,6 +1145,11 @@ impl Handler for App {
                 self.check_screen(w, msg == WM_DISPLAYCHANGE);
                 None
             }
+            WM_ENDSESSION if wparam.0 != 0 => {
+                // Windows signs out or restarts and does not close windows first: the place in the book is saved now.
+                self.on_close(w);
+                None
+            }
             WM_ERASEBKGND => Some(LRESULT(1)),
             WM_GETDLGCODE => Some(LRESULT(0x0004 | 0x0001 | 0x0080)), // all keys, arrows, chars
             WM_KEYDOWN => self.on_key(w, wparam.0 as u32).then_some(LRESULT(0)),
